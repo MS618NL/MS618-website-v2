@@ -114,6 +114,39 @@
     });
   }
 
+  // Page lock guard, MS618 standard (23-12-2026): copy of guardPageLock in
+  // gtm-factory/_skills/website/references/cookiemelding-start.js.
+  // disablePageInteraction locks scrolling while the notice asks for a choice. A content blocker
+  // or cookie-notice extension can hide or remove the notice and leave that lock on <html>: the
+  // visitor sees a normal page that will not scroll, with nothing to click (fine in an incognito
+  // window, stuck in the normal profile). So the lock only stays while the notice is really in
+  // view. Those visitors made no choice: consent stays denied.
+  // The test is layout (blockers hide with display:none or remove the node), not opacity or
+  // visibility: the library fades the notice in through those, so reading them would drop the
+  // lock for a moment on every first visit.
+  // Check: scripts/cookiebanner-check.mjs in the website skill (also in vercel-deploy-veilig --vooraf).
+  function guardPageLock() {
+    var root = document.documentElement;
+    var watched = null;
+    var locks = false; // true once the library has put its lock on
+    function sync() {
+      if (root.classList.contains('disable--interaction')) locks = true;
+      if (!locks || !root.classList.contains('show--consent')) return; // no lock in use, or no choice pending
+      var cm = document.querySelector('#cc-main .cm');
+      if (cm && cm !== watched && window.ResizeObserver) {
+        watched = cm;
+        new ResizeObserver(sync).observe(cm); // fires when a blocker hides or removes the notice later
+      }
+      var inView = !!cm && cm.getClientRects().length > 0;
+      if (root.classList.contains('disable--interaction') !== inView) root.classList.toggle('disable--interaction', inView);
+    }
+    new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: ['class'] });
+    // Safety net for anything the observers miss: check again the moment the visitor tries to scroll.
+    ['wheel', 'touchstart', 'keydown'].forEach(function (type) {
+      window.addEventListener(type, sync, { passive: true });
+    });
+  }
+
   function run() {
     // Desktop: venster in het midden, mobiel: paneel onderaan (binnen duimbereik). Beide met gedimde
     // achtergrond tot er een keuze is, zoals op de klantsites.
@@ -121,6 +154,7 @@
     var taal = (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0 ? 'en' : 'nl';
     var translations = {};
     translations[taal] = TEKSTEN[taal];
+    guardPageLock(); // before run(): it must see the library put the lock on
     window.CookieConsent.run({
       revision: CONSENT_REVISION,
       disablePageInteraction: true,
